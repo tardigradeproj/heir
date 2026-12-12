@@ -60,10 +60,11 @@ the workers: containerd's CRI plugin otherwise assumes HTTPS for every registry 
 ./.local/setup-management-cluster.sh
 ```
 
-The script writes kubeconfig under `integration-test/bastion-kubeconfig.yaml`, which you use from
-your host machine, and `bastion-kubeconfig.yaml`, which points at an address reachable from inside
-the kind Docker network and is what the tenant control plane itself is configured to use. For the
-rest of this guide, export the host-facing one:
+The script writes the kind cluster's kubeconfig to `integration-test/kubeconfig.yaml`; this is the
+host-facing one the rest of this guide runs against. It also writes
+`integration-test/bastion-kubeconfig.yaml`, a copy the script uses internally to read back the
+API server's mapped port — not something later steps need. For the rest of this guide, export the
+host-facing one:
 
 ```sh
 export KUBECONFIG="$(pwd)/integration-test/kubeconfig.yaml"
@@ -179,7 +180,7 @@ A successful join looks like this, with `worker0` (dev-worker0's hostname) in th
 
 ```
 NAME      STATUS   ROLES    AGE   VERSION
-worker0   Ready    <none>   42m   v1.xx.xx
+worker0   Ready    worker   42m   v1.xx.xx
 ```
 
 ## Troubleshooting
