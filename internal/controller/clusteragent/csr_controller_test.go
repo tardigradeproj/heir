@@ -309,6 +309,26 @@ func TestValidateAndApprove(t *testing.T) {
 					}
 				}
 				assert.True(t, found, "CertificateApproved condition must be present")
+
+				node, err := fc.CoreV1().Nodes().Get(context.Background(), "node1", metav1.GetOptions{})
+				require.NoError(t, err)
+				_, labeled := node.Labels[workerRoleLabel]
+				assert.True(t, labeled, "node must carry %s", workerRoleLabel)
+			},
+		},
+		{
+			name: "node already carrying the worker label is not patched again",
+			csr:  newCSR("csr1", "system:node:node1", certificatesv1.KubeletServingSignerName, validRequest),
+			extraObjs: func() []runtime.Object {
+				n := newNode("node1", addr(corev1.NodeHostName, "node1"), addr(corev1.NodeInternalIP, "10.0.0.1"))
+				n.Labels = map[string]string{workerRoleLabel: ""}
+				return []runtime.Object{n}
+			}(),
+			validate: func(t *testing.T, fc *fake.Clientset) {
+				assert.Equal(t, 1, countApprovals(fc))
+				for _, a := range fc.Actions() {
+					assert.NotEqual(t, "patch", a.GetVerb(), "already-labeled node must not be patched again")
+				}
 			},
 		},
 		{

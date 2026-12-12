@@ -27,6 +27,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apitypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -35,6 +36,13 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 )
+
+// workerRoleLabel is set on every Node once its kubelet-serving CSR is approved. Every node
+// that joins a tenant cluster through heir is a worker — the control plane runs as pods on
+// the management cluster, not as a kubelet-registered Node here — but kubelet itself refuses
+// to self-assert node-role.kubernetes.io/* via --node-labels, so clusteragent applies it after
+// validating the node's identity instead.
+const workerRoleLabel = "node-role.kubernetes.io/worker"
 
 // CSRApproverReconciler watches kubernetes.io/kubelet-serving CertificateSigningRequests on
 // this cluster and approves those whose SANs are all already known addresses of the
@@ -48,7 +56,7 @@ type CSRApproverReconciler struct {
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=certificatesigningrequests,verbs=get;list;watch
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=certificatesigningrequests/approval,verbs=update
 // +kubebuilder:rbac:groups=certificates.k8s.io,resources=signers,verbs=approve,resourceNames=kubernetes.io/kubelet-serving
-// +kubebuilder:rbac:groups="",resources=nodes,verbs=get
+// +kubebuilder:rbac:groups="",resources=nodes,verbs=get;patch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
 // Reconcile validates and approves a single pending kubernetes.io/kubelet-serving CSR.
@@ -118,6 +126,10 @@ func (r *CSRApproverReconciler) validateAndApprove(ctx context.Context, csr *cer
 		}
 	}
 
+	if err := r.labelNodeAsWorker(ctx, node); err != nil {
+		return fmt.Errorf("label node %q: %w", nodeName, err)
+	}
+
 	csr.Status.Conditions = append(csr.Status.Conditions, certificatesv1.CertificateSigningRequestCondition{
 		Type:           certificatesv1.CertificateApproved,
 		Status:         corev1.ConditionTrue,
@@ -131,6 +143,20 @@ func (r *CSRApproverReconciler) validateAndApprove(ctx context.Context, csr *cer
 		return fmt.Errorf("failed to approve csr after successful csr validation: %w", err)
 	}
 	return nil
+}
+
+// labelNodeAsWorker sets workerRoleLabel on node via a JSON merge patch, so kubectl get nodes
+// reports a ROLES value for it. A no-op if the label is already present.
+func (r *CSRApproverReconciler) labelNodeAsWorker(ctx context.Context, node *corev1.Node) error {
+	if _, ok := node.Labels[workerRoleLabel]; ok {
+		return nil
+	}
+
+	patch := []byte(fmt.Sprintf(`{"metadata":{"labels":{%q:""}}}`, workerRoleLabel))
+	_, err := r.Clientset.CoreV1().Nodes().Patch(
+		ctx, node.Name, apitypes.MergePatchType, patch, metav1.PatchOptions{},
+	)
+	return err
 }
 
 // csrIsPending reports whether csr has not yet been approved or denied.
